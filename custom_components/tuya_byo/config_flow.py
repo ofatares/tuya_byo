@@ -11,7 +11,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .cloud import TuyaCloudApi
 from .const import CONF_DEVICES, CONF_USER_ID, DOMAIN
-from .util import load_devices_file, private_ip, save_devices_file
+from .util import load_devices_file, preferred_local_ip, save_devices_file
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             specs = await api.async_get_specifications(dev_id)
             cloud_mapping = _mapping_from_specs(specs)
             mapping = _merge_mappings(cached.get("mapping", {}), cloud_mapping)
-            local_ip = private_ip(cloud_dev.get("ip")) or cached.get("ip", "")
+            local_ip = preferred_local_ip(cloud_dev.get("ip"), cached.get("ip"))
             device = {
                 "id": dev_id,
                 "name": cloud_dev.get("name") or cached.get("name") or dev_id,

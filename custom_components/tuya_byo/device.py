@@ -11,6 +11,8 @@ import tinytuya
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .util import private_ip
+
 _LOGGER = logging.getLogger(__name__)
 # 0.24.0 briefly reused a persistent connection for status polling to cut
 # handshake overhead, but that caused intermittent disconnects/erratic state
@@ -34,7 +36,14 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         self.config = config
         self.device_id = config["id"]
         self.name = config.get("name", self.device_id)
-        self.host = config.get("ip") or config.get("host")
+        raw_host = config.get("ip") or config.get("host")
+        self.host = private_ip(raw_host) or None
+        if raw_host and not self.host:
+            _LOGGER.warning(
+                "%s: configured address %s is not a local LAN IP; it will not be used",
+                self.name,
+                raw_host,
+            )
         self.key = config.get("key") or config.get("local_key")
         self.version = float(config.get("version") or config.get("protocol_version") or 3.5)
         self.mapping = config.get("mapping") or {}
@@ -80,8 +89,17 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         just failed to respond (DHCP lease change, device moved networks,
         router reboot, etc).
         """
-        if self._cached_host and not force_rescan:
-            return self._cached_host
+        cached = private_ip(self._cached_host)
+        if cached and not force_rescan:
+            self._cached_host = cached
+            return cached
+        if self._cached_host and not cached:
+            _LOGGER.warning(
+                "%s: ignoring cached non-local address %s",
+                self.name,
+                self._cached_host,
+            )
+            self._cached_host = None
         _LOGGER.debug(
             "%s: scanning local network for device %s (%s)",
             self.name,
@@ -93,8 +111,15 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as ex:  # noqa: BLE001
             _LOGGER.debug("%s: discovery scan failed: %s", self.name, ex)
             found = None
-        ip = found.get("ip") if isinstance(found, dict) else None
-        if ip:
+        raw_ip = found.get("ip") if isinstance(found, dict) else None
+        ip = private_ip(raw_ip) or None
+        if raw_ip and not ip:
+            _LOGGER.warning(
+                "%s: discovery returned non-local address %s; ignoring it",
+                self.name,
+                raw_ip,
+            )
+        elif ip:
             _LOGGER.debug("%s: discovered at %s", self.name, ip)
         else:
             _LOGGER.debug("%s: not found via broadcast discovery", self.name)
@@ -109,7 +134,7 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         reused. A fresh object per command/status is slower, but far more reliable
         and avoids Home Assistant event-loop blocking warnings.
         """
-        host = self._resolve_host_sync(force_rescan=force_rescan)
+        host = private_ip(self._resolve_host_sync(force_rescan=force_rescan))
         if not host:
             raise RuntimeError(
                 f"Unable to find {self.name} ({self.device_id}) on the network"

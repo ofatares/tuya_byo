@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.32.1
+
+- Fix: config entry setup no longer fails the whole integration when a single device is disabled or unreachable. Devices disabled in Home Assistant's device registry are skipped, and an offline device logs a warning while the remaining reachable devices continue to set up. Previously one missing device (for example a user-disabled ceiling fan) left every entity in the entry unavailable and stuck the entry in `setup_retry`.
+- Fix: local IP discovery and resolution now accept only private/LAN addresses (`ipaddress.ip_address(...).is_private`). Public WAN IPs reported by Tuya Cloud, a cached `devices.json` entry, or TinyTuya broadcast discovery are ignored and never used or saved for local control.
+
 ## 0.32.0
 
 - Fix: devices without a fixed/reserved local IP (like "Ventilador", which was logging repeated `Unable to find device on network (specify IP address)`) relied on TinyTuya re-running its full UDP broadcast discovery scan on every single poll -- a slow (several-second) operation that doesn't always catch the device's announcement, causing exactly the "loses communication for a while, then comes back on its own" pattern reported. The discovered address is now cached after the first successful scan, so normal polls connect directly instead of re-scanning every time; if a poll or write ever fails, one rescan is forced automatically before giving up, self-healing from DHCP address changes without needing to reconfigure anything.
