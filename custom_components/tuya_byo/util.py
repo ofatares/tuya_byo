@@ -15,11 +15,28 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def private_ip(value: Any) -> str:
+    """Return a private/LAN IP string, or empty if missing, public, or invalid.
+
+    Local Tuya control must never target a public WAN address. Cloud device
+    lists and UDP discovery occasionally report the home's public IP, which
+    cannot be used for local sockets and must not be cached or persisted.
+    """
+    if value in (None, ""):
+        return ""
     try:
-        ip = ipaddress.ip_address(str(value))
-        return str(ip) if ip.is_private else ""
+        ip = ipaddress.ip_address(str(value).strip())
     except Exception:  # noqa: BLE001
         return ""
+    return str(ip) if ip.is_private else ""
+
+
+def preferred_local_ip(*values: Any) -> str:
+    """Return the first private/LAN IP among the given candidates."""
+    for value in values:
+        ip = private_ip(value)
+        if ip:
+            return ip
+    return ""
 
 
 def storage_path(hass: HomeAssistant) -> str:
