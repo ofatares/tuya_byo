@@ -15,6 +15,8 @@ CONF_PRODUCT_ID = "product_id"
 CONF_PRODUCT_NAME = "product_name"
 CONF_IP = "ip"
 CONF_KEY = "key"
+CONF_DEVICE_IPS = "device_ips"
+CONF_MANUAL_IP = "manual_ip"
 
 DATA_COORDINATORS = "coordinators"
 STORAGE_DIR = "tuya_byo"

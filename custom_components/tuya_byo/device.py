@@ -36,7 +36,15 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         self.config = config
         self.device_id = config["id"]
         self.name = config.get("name", self.device_id)
-        raw_host = config.get("ip") or config.get("host")
+        raw_manual = config.get("manual_ip")
+        self.manual_ip = private_ip(raw_manual) or None
+        if raw_manual and not self.manual_ip:
+            _LOGGER.warning(
+                "%s: manual address %s is not a local LAN IP; it will not be used",
+                self.name,
+                raw_manual,
+            )
+        raw_host = self.manual_ip or config.get("ip") or config.get("host")
         self.host = private_ip(raw_host) or None
         if raw_host and not self.host:
             _LOGGER.warning(
@@ -44,6 +52,7 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
                 self.name,
                 raw_host,
             )
+        self._manual_ip_fallback_logged = False
         self.key = config.get("key") or config.get("local_key")
         self.version = float(config.get("version") or config.get("protocol_version") or 3.5)
         self.mapping = config.get("mapping") or {}
@@ -80,15 +89,18 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
     def _resolve_host_sync(self, force_rescan: bool = False) -> str | None:
         """Return a usable local IP for this device.
 
-        If we already have one cached (from config, or a previous scan) and
-        aren't being asked to force a rescan, use it directly -- this is the
-        common, fast path. Otherwise, run Tuya's UDP broadcast discovery for
-        this specific device_id (tinytuya.find_device), which takes several
-        seconds and isn't always caught on the first try, so it's only done
-        when actually necessary: no cached address yet, or the cached one
-        just failed to respond (DHCP lease change, device moved networks,
-        router reboot, etc).
+        If a manual LAN IP is configured, it is preferred over discovery.
+        If we already have one cached (from the manual IP, config, or a
+        previous scan) and aren't being asked to force a rescan, use it
+        directly -- this is the common, fast path. Otherwise, run Tuya's UDP
+        broadcast discovery for this specific device_id (tinytuya.find_device),
+        which takes several seconds and isn't always caught on the first try,
+        so it's only done when actually necessary: no cached address yet, or
+        the cached one just failed to respond (DHCP lease change, device moved
+        networks, router reboot, etc).
         """
+        if self.manual_ip and not force_rescan and not private_ip(self._cached_host):
+            self._cached_host = self.manual_ip
         cached = private_ip(self._cached_host)
         if cached and not force_rescan:
             self._cached_host = cached
@@ -144,6 +156,21 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         dev.set_socketPersistent(False)
         return dev
 
+    def _using_manual_ip(self) -> bool:
+        return bool(self.manual_ip) and private_ip(self._cached_host) == self.manual_ip
+
+    def _fallback_from_manual_ip(self, ex: Exception) -> None:
+        """Log a warning when a configured manual IP cannot be reached."""
+        if not self._using_manual_ip() or self._manual_ip_fallback_logged:
+            return
+        self._manual_ip_fallback_logged = True
+        _LOGGER.warning(
+            "%s: could not connect using manual IP %s (%s); falling back to local discovery",
+            self.name,
+            self.manual_ip,
+            ex,
+        )
+
     def _status_sync(self):
         try:
             dev = self._make_device_sync()
@@ -152,6 +179,7 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
             # The cached/configured address may be stale. Force one rescan
             # and retry before giving up -- self-heals from IP changes
             # instead of requiring the user to notice and reconfigure.
+            self._fallback_from_manual_ip(ex)
             _LOGGER.debug(
                 "%s: status poll failed (%s), forcing a rescan and retrying once",
                 self.name,
@@ -255,6 +283,8 @@ class TuyaBYODevice(DataUpdateCoordinator[dict[str, Any]]):
         # Every write path failed -- the cached/configured address may have
         # gone stale (DHCP change, etc). Force one rescan and retry the full
         # set of write paths once more before giving up.
+        if errors:
+            self._fallback_from_manual_ip(RuntimeError("; ".join(errors)))
         _LOGGER.debug(
             "%s: all write paths failed (%s), forcing a rescan and retrying once",
             self.name,

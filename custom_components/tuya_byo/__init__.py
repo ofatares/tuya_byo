@@ -9,8 +9,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_DEVICES, DATA_COORDINATORS, DOMAIN, PLATFORMS
+from .const import CONF_DEVICE_IPS, CONF_DEVICES, CONF_MANUAL_IP, DATA_COORDINATORS, DOMAIN, PLATFORMS
 from .device import TuyaBYODevice
+from .util import private_ipv4
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,12 +37,39 @@ def device_is_disabled(hass: HomeAssistant, entry: ConfigEntry, dev_id: str) -> 
     return bool(device is not None and device.disabled)
 
 
+async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload the config entry after options or data change."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+def manual_device_ips(entry: ConfigEntry) -> dict[str, str]:
+    """Return validated per-device manual LAN IPs from config entry options."""
+    options = getattr(entry, "options", None) or {}
+    raw = options.get(CONF_DEVICE_IPS) or {}
+    if not isinstance(raw, dict):
+        return {}
+    result: dict[str, str] = {}
+    for dev_id, value in raw.items():
+        ip = private_ipv4(value)
+        if ip:
+            result[str(dev_id)] = ip
+    return result
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Tuya BYO from a config entry."""
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN].setdefault(DATA_COORDINATORS, {})
 
+    add_update_listener = getattr(entry, "add_update_listener", None)
+    async_on_unload = getattr(entry, "async_on_unload", None)
+    if callable(add_update_listener):
+        listener = add_update_listener(async_reload_entry)
+        if callable(async_on_unload):
+            async_on_unload(listener)
+
     devices: dict[str, dict[str, Any]] = entry.data.get(CONF_DEVICES, {})
+    manual_ips = manual_device_ips(entry)
     for dev_id, dev_cfg in devices.items():
         name = (dev_cfg or {}).get("name") or dev_id
         if device_is_disabled(hass, entry, dev_id):
@@ -53,6 +81,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             continue
 
         config = {"id": dev_id, **(dev_cfg or {})}
+        manual_ip = manual_ips.get(dev_id)
+        if manual_ip:
+            config[CONF_MANUAL_IP] = manual_ip
+            config["ip"] = manual_ip
         coordinator = TuyaBYODevice(hass, config)
         # Keep the coordinator even if the first refresh fails so platforms can
         # still create entities. Those entities stay unavailable until the
