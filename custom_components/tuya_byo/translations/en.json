@@ -33,5 +33,16 @@
     "abort": {
       "reconfigure_successful": "Device mapping refreshed successfully."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Device local IPs",
+        "description": "Optional: enter each device's local LAN IP. Leave a field blank to use automatic discovery. If a manual IP does not respond, Tuya BYO will fall back to local network discovery."
+      }
+    },
+    "error": {
+      "invalid_ip": "Enter a valid local IPv4 address (for example 192.168.1.40). Public WAN IPs are not allowed."
+    }
   }
 }

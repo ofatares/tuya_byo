@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.32.2
+
+- Add: optional per-device manual local IP configuration from Home Assistant's options UI (Settings > Devices & Services > Tuya BYO > Configure). Each enabled device gets a field labeled with its name and ID. A blank field clears the override and returns that device to automatic local discovery. Values are stored in the config entry options so a later Reconfigure does not overwrite them with Tuya Cloud data.
+- Add: runtime prefers a configured manual LAN IP, and if connecting to that address fails it logs a warning and falls back to TinyTuya UDP discovery. Discovery still ignores public WAN IPs. Disabled devices stay skipped, and an unreachable device still does not abort setup for the others.
+
 ## 0.32.1
 
 - Fix: config entry setup no longer fails the whole integration when a single device is disabled or unreachable. Devices disabled in Home Assistant's device registry are skipped, and an offline device logs a warning while the remaining reachable devices continue to set up. Previously one missing device (for example a user-disabled ceiling fan) left every entity in the entry unavailable and stuck the entry in `setup_retry`.

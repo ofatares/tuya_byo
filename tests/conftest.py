@@ -30,12 +30,27 @@ def install_homeassistant_stubs() -> None:
     helpers = _ensure_module("homeassistant.helpers")
     device_registry = _ensure_module("homeassistant.helpers.device_registry")
     update_coordinator = _ensure_module("homeassistant.helpers.update_coordinator")
+    config_validation = _ensure_module("homeassistant.helpers.config_validation")
     const = _ensure_module("homeassistant.const")
 
     class ConfigEntry:
-        def __init__(self, entry_id: str = "entry", data: dict[str, Any] | None = None) -> None:
+        def __init__(
+            self,
+            entry_id: str = "entry",
+            data: dict[str, Any] | None = None,
+            options: dict[str, Any] | None = None,
+        ) -> None:
             self.entry_id = entry_id
             self.data = data or {}
+            self.options = options or {}
+            self.update_listeners: list[Any] = []
+
+        def add_update_listener(self, listener):
+            self.update_listeners.append(listener)
+            return listener
+
+        def async_on_unload(self, func):
+            return func
 
     class HomeAssistant:
         def __init__(self) -> None:
@@ -43,6 +58,8 @@ def install_homeassistant_stubs() -> None:
             self.config_entries = types.SimpleNamespace(
                 async_forward_entry_setups=_async_noop,
                 async_unload_platforms=_async_true,
+                async_reload=_async_true,
+                async_get_entry=lambda _entry_id: None,
             )
 
         async def async_add_executor_job(self, func, *args):
@@ -108,7 +125,37 @@ def install_homeassistant_stubs() -> None:
     def async_entries_for_config_entry(_registry, _entry_id):
         return list(registry.devices.values())
 
+    class ConfigFlow:
+        def __init_subclass__(cls, domain: str | None = None, **kwargs):
+            super().__init_subclass__(**kwargs)
+            cls.DOMAIN = domain
+
+    class OptionsFlow:
+        def __init__(self) -> None:
+            self.hass = None
+            self.config_entry = None
+
+        def async_show_form(self, step_id, data_schema=None, errors=None, description_placeholders=None):
+            return {
+                "type": "form",
+                "step_id": step_id,
+                "data_schema": data_schema,
+                "errors": errors or {},
+                "description_placeholders": description_placeholders or {},
+            }
+
+        def async_create_entry(self, title, data):
+            return {"type": "create_entry", "title": title, "data": data}
+
+        def async_abort(self, reason):
+            return {"type": "abort", "reason": reason}
+
+    config_validation.string = str
+
     config_entries.ConfigEntry = ConfigEntry
+    config_entries.ConfigFlow = ConfigFlow
+    config_entries.OptionsFlow = OptionsFlow
+    helpers.config_validation = config_validation
     core.HomeAssistant = HomeAssistant
     exceptions.ConfigEntryNotReady = ConfigEntryNotReady
     helpers.device_registry = device_registry
@@ -128,6 +175,8 @@ def install_homeassistant_stubs() -> None:
     ha.exceptions = exceptions
     ha.helpers = helpers
     ha.const = const
+    helpers.device_registry = device_registry
+    helpers.update_coordinator = update_coordinator
 
 
 install_homeassistant_stubs()

@@ -10,8 +10,15 @@ from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET, CONF_REGION,
 from homeassistant.helpers import config_validation as cv
 
 from .cloud import TuyaCloudApi
-from .const import CONF_DEVICES, CONF_USER_ID, DOMAIN
-from .util import load_devices_file, preferred_local_ip, save_devices_file
+from .const import CONF_DEVICE_IPS, CONF_DEVICES, CONF_USER_ID, DOMAIN
+from .util import (
+    device_ip_field_key,
+    load_devices_file,
+    parse_device_ip_options,
+    preferred_local_ip,
+    private_ipv4,
+    save_devices_file,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +38,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a Tuya BYO config flow."""
 
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry):
+        """Return the options flow for per-device manual LAN IPs."""
+        return TuyaBYOOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
@@ -182,6 +194,102 @@ def _mapping_from_specs(specs: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "values": values if isinstance(values, dict) else {"raw": values},
         }
     return result
+
+def _entry_devices(entry: config_entries.ConfigEntry | None) -> dict[str, Any]:
+    if entry is None:
+        return {}
+    devices = (entry.data or {}).get(CONF_DEVICES) or {}
+    return devices if isinstance(devices, dict) else {}
+
+
+def _entry_device_ips(entry: config_entries.ConfigEntry | None) -> dict[str, str]:
+    if entry is None:
+        return {}
+    options = getattr(entry, "options", None) or {}
+    raw = options.get(CONF_DEVICE_IPS) or {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(dev_id): ip
+        for dev_id, value in raw.items()
+        if (ip := private_ipv4(value))
+    }
+
+
+def _device_is_disabled(hass: Any, entry: config_entries.ConfigEntry | None, dev_id: str) -> bool:
+    if hass is None or entry is None:
+        return False
+    try:
+        from . import device_is_disabled
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        return bool(device_is_disabled(hass, entry, dev_id))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class TuyaBYOOptionsFlow(config_entries.OptionsFlow):
+    """Optional per-device manual LAN IP overrides."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None):
+        entry = getattr(self, "config_entry", None)
+        devices = _entry_devices(entry)
+        current_ips = _entry_device_ips(entry)
+        shown: list[tuple[str, str, str]] = []
+        for dev_id, dev_cfg in devices.items():
+            if _device_is_disabled(getattr(self, "hass", None), entry, str(dev_id)):
+                continue
+            name = ""
+            if isinstance(dev_cfg, dict):
+                name = str(dev_cfg.get("name") or "")
+            shown.append((str(dev_id), name or str(dev_id), device_ip_field_key(name, str(dev_id))))
+
+        shown_ids = {dev_id for dev_id, _name, _field in shown}
+        field_for_id = {dev_id: field for dev_id, _name, field in shown}
+
+        if user_input is not None:
+            device_ips, errors = parse_device_ip_options(
+                user_input,
+                devices,
+                existing_ips=current_ips,
+                shown_ids=shown_ids,
+            )
+            if errors:
+                form_errors = {
+                    field_for_id.get(dev_id, dev_id): code for dev_id, code in errors.items()
+                }
+                return self.async_show_form(
+                    step_id="init",
+                    data_schema=self._schema(shown, current_ips, user_input),
+                    errors=form_errors,
+                )
+            options = dict(getattr(entry, "options", None) or {})
+            options[CONF_DEVICE_IPS] = device_ips
+            return self.async_create_entry(title="", data=options)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self._schema(shown, current_ips),
+        )
+
+    def _schema(
+        self,
+        shown: list[tuple[str, str, str]],
+        current_ips: dict[str, str],
+        user_input: dict[str, Any] | None = None,
+    ) -> vol.Schema:
+        fields: dict[Any, Any] = {}
+        for dev_id, _name, field in shown:
+            default = current_ips.get(dev_id, "")
+            if user_input is not None:
+                if field in user_input:
+                    default = user_input.get(field) or ""
+                elif dev_id in user_input:
+                    default = user_input.get(dev_id) or ""
+            fields[vol.Optional(field, default=default)] = cv.string
+        return vol.Schema(fields)
+
 
 class CannotConnect(Exception):
     """Cannot connect."""

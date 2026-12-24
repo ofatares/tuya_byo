@@ -33,5 +33,16 @@
     "abort": {
       "reconfigure_successful": "Mapeo de dispositivos actualizado correctamente."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "IPs locales de los dispositivos",
+        "description": "Opcional: indica la IP local (LAN) de cada dispositivo. Déjalo en blanco para usar el descubrimiento automático. Si la IP manual no responde, Tuya BYO volverá a buscar el dispositivo en la red local."
+      }
+    },
+    "error": {
+      "invalid_ip": "Introduce una dirección IPv4 local válida (por ejemplo 192.168.1.40). Las IPs públicas no están permitidas."
+    }
   }
 }
